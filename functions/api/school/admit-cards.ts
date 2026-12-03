@@ -24,7 +24,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE exams.id = ? AND exams.school_id = ? AND exams.category = ? AND exams.status != 'archived'`)
     .bind(examId, schoolId, category).first<Record<string, unknown>>()
   if (!exam) return apiJson({ error: 'Choose an active exam from this school.' }, 404)
-  const [sections, students, subjects, routines, allocations, school] = await Promise.all([
+  const [sections, students, subjects, routines, studentSubjects, school] = await Promise.all([
     env.CONTROL_DB.prepare("SELECT id, name FROM sections WHERE school_id = ? AND class_id = ? AND status = 'active' ORDER BY sort_order, name").bind(schoolId, exam.class_id).all(),
     env.CONTROL_DB.prepare(`SELECT students.id, students.student_code, students.roll_number, students.full_name, students.full_name_bn,
       students.gender, students.religion, students.group_name, students.section_id, sections.name AS section_name,
