@@ -35,7 +35,17 @@ async function validClasses(env: Env, schoolId: string, classIds: string[]) {
 
 function validatedMarkingTypes(value: unknown) {
   if (!Array.isArray(value)) return null
-  return [...new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.trim().slice(0, 50)).filter(Boolean))].slice(0, 12)
+  const options = value.flatMap((item) => {
+    if (typeof item === 'string') {
+      const name = item.trim().slice(0, 50)
+      return name ? [{ name, includeClassTest: false }] : []
+    }
+    if (!item || typeof item !== 'object') return []
+    const option = item as Record<string, unknown>
+    const name = clean(option.name, 50)
+    return name ? [{ name, includeClassTest: option.includeClassTest === true }] : []
+  })
+  return [...new Map(options.map((option) => [option.name.toLocaleLowerCase(), option])).values()].slice(0, 12)
 }
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -47,7 +57,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         FROM subject_classes INNER JOIN classes ON classes.id = subject_classes.class_id AND classes.school_id = subject_classes.school_id
         WHERE subject_classes.subject_id = subjects.id AND subject_classes.school_id = subjects.school_id), '[]') AS assigned_classes
       FROM subjects LEFT JOIN teachers ON teachers.id = subjects.teacher_id AND teachers.school_id = subjects.school_id
-      WHERE subjects.school_id = ? ORDER BY subjects.name`).bind(allowed.schoolId).all(),
+      WHERE subjects.school_id = ? ORDER BY COALESCE(subjects.numerical_number, 9999), subjects.name`).bind(allowed.schoolId).all(),
     env.CONTROL_DB.prepare('SELECT id, name, sort_order, status FROM classes WHERE school_id = ? ORDER BY sort_order, name').bind(allowed.schoolId).all(),
     env.CONTROL_DB.prepare("SELECT id, full_name, employee_code FROM teachers WHERE school_id = ? AND status = 'active' ORDER BY full_name").bind(allowed.schoolId).all(),
   ])
@@ -86,7 +96,6 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     .bind(allowed.schoolId, id, ...classIds).all<{ class_id: string }>()
   if (priorAssignments.length) {
     const removeIds = priorAssignments.map((row) => row.class_id)
-    for (const classId of removeIds) statements.push(env.CONTROL_DB.prepare(`DELETE FROM student_subjects WHERE school_id = ? AND subject_id = ? AND student_id IN (SELECT id FROM students WHERE school_id = ? AND class_id = ?)`).bind(allowed.schoolId, id, allowed.schoolId, classId))
     statements.push(env.CONTROL_DB.prepare(`DELETE FROM subject_classes WHERE school_id = ? AND subject_id = ? AND class_id IN (${removeIds.map(() => '?').join(', ')})`).bind(allowed.schoolId, id, ...removeIds))
   }
   for (const classId of classIds) statements.push(env.CONTROL_DB.prepare(`INSERT INTO subject_classes (id, school_id, class_id, subject_id, teacher_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT (school_id, class_id, subject_id) DO UPDATE SET teacher_id = excluded.teacher_id`).bind(crypto.randomUUID(), allowed.schoolId, classId, id, teacherId || null))
